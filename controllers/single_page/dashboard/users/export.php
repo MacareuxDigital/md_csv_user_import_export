@@ -6,6 +6,7 @@ use Concrete\Core\Config\Repository\Liaison;
 use Concrete\Core\Csv\WriterFactory;
 use Concrete\Core\Package\PackageService;
 use Concrete\Core\Page\Controller\DashboardPageController;
+use Concrete\Core\Permission\Checker;
 use Macareux\CsvUserImportExport\Traits\CsvTrait;
 use Macareux\CsvUserImportExport\User\Exporter;
 use Symfony\Component\HttpFoundation\StreamedResponse;
@@ -24,6 +25,11 @@ class Export extends DashboardPageController
     {
         if (!$this->token->validate('export_user_csv')) {
             $this->error->add($this->token->getErrorMessage());
+        }
+
+        $permission = new Checker();
+        if (!$permission->canAccessUserSearchExport()) {
+            $this->error->add(t('You have no access to user export.'));
         }
 
         $columns = $this->post('headers');

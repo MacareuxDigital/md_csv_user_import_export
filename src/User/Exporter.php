@@ -7,6 +7,7 @@ use Concrete\Core\Attribute\MulticolumnTextExportableAttributeInterface;
 use Concrete\Core\Attribute\SimpleTextExportableAttributeInterface;
 use Concrete\Core\Config\Repository\Repository;
 use Concrete\Core\Localization\Service\Date;
+use Concrete\Core\Permission\Checker;
 use Concrete\Core\User\Group\GroupRepository;
 use Concrete\Core\User\UserInfo;
 use Concrete\Core\User\UserInfoRepository;
@@ -227,6 +228,9 @@ class Exporter
     protected function getRecords(): \Generator
     {
         foreach ($this->userInfoRepository->all() as $userInfo) {
+            if (!(new Checker($userInfo))->canViewUser()) {
+                continue;
+            }
             yield iterator_to_array($this->getValues($userInfo));
             $this->tick();
         }
