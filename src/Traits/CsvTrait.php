@@ -48,6 +48,8 @@ trait CsvTrait
             'validated' => t('Validated'),
             'password' => t('Password'),
             'password_reset' => t('Password Reset'),
+            'assign_group' => t('Assign to Group'),
+            'unassign_group' => t('Unassign from Group'),
         ];
 
         $groupHeaders = $this->getGroupHeaders();
