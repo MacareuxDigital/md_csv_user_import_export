@@ -7,6 +7,7 @@ use Concrete\Core\Attribute\SimpleTextExportableAttributeInterface;
 use Concrete\Core\Error\ErrorList\ErrorList;
 use Concrete\Core\Logging\LoggerFactory;
 use Concrete\Core\Support\Facade\Application;
+use Concrete\Core\User\Group\Group;
 use Concrete\Core\User\RegistrationService;
 use Concrete\Core\User\UserInfoRepository;
 use Concrete\Core\Utility\Service\Identifier;
@@ -46,6 +47,7 @@ class ImportUserCommandHandler
         $active = $this->getValue($row, 'active');
         $validated = $this->getValue($row, 'validated');
         $password = $this->getValue($row, 'password');
+        $passwordReset = $this->getValue($row, 'password_reset');
 
         $line = $command->getLine();
 
@@ -58,6 +60,7 @@ class ImportUserCommandHandler
 
         /** @var ErrorList $error */
         $error = $app->make(ErrorList::class);
+        $userReady = false;
         if (isset($userInfo)) {
             if ($email && $email !== $userInfo->getUserEmail()) {
                 $emailValidator->isValid($email, $error);
@@ -72,6 +75,9 @@ class ImportUserCommandHandler
             if ($password) {
                 $passwordValidator->isValid($password, $error);
                 $data['uPassword'] = $password;
+                $data['uPasswordConfirm'] = $password;
+                // UserInfo::update() ignores uPassword unless the caller opts in.
+                $data['_allowPasswordUpdate'] = true;
             }
             if ($language) {
                 $data['uDefaultLanguage'] = $language;
@@ -79,7 +85,7 @@ class ImportUserCommandHandler
             if ($error->has()) {
                 $logger->info('Failed to update:' . $error->toText() . '(row ' . $line . ')');
             } else {
-                $userInfo->update($data);
+                $userReady = $userInfo->update($data) === true;
             }
         } else {
             if ($username) {
@@ -106,12 +112,13 @@ class ImportUserCommandHandler
                 /** @var RegistrationService $registrationService */
                 $registrationService = $app->make('user/registration');
                 $userInfo = $registrationService->create($data);
+                $userReady = (bool) $userInfo;
             } else {
                 $logger->info('Failed to add:' . $error->toText() . '(row ' . $line . ')');
             }
         }
 
-        if (isset($userInfo)) {
+        if (isset($userInfo) && $userInfo) {
             /** @var EntityManagerInterface $entityManager */
             $entityManager = $app->make(EntityManagerInterface::class);
             $entity = $userInfo->getEntityObject();
@@ -131,6 +138,9 @@ class ImportUserCommandHandler
                     $userInfo->deactivate();
                 }
             }
+            if ($userReady && $passwordReset !== null && $this->applyPasswordReset($userInfo, $entity, $passwordReset)) {
+                $isEntityUpdated = true;
+            }
 
             foreach ($this->getGroups() as $groupHandle => $group) {
                 $selected = $this->getValue($row, $groupHandle);
@@ -141,6 +151,23 @@ class ImportUserCommandHandler
                     } else {
                         $user->exitGroup($group);
                     }
+                }
+            }
+
+            foreach (['assign_group' => true, 'unassign_group' => false] as $handle => $assign) {
+                $groupName = $this->getValue($row, $handle);
+                if ($groupName === null) {
+                    continue;
+                }
+                $group = Group::getByName($groupName);
+                if ($group) {
+                    if ($assign) {
+                        $user->enterGroup($group);
+                    } else {
+                        $user->exitGroup($group);
+                    }
+                } else {
+                    $logger->info(t('Group not found: %s (row %s)', $groupName, $line));
                 }
             }
 
@@ -217,5 +244,30 @@ class ImportUserCommandHandler
         }
 
         return $value;
+    }
+
+    /**
+     * Empty CSV values never reach this method. 1 requires a change at next login; 0 clears that requirement.
+     *
+     * @param \Concrete\Core\User\UserInfo $userInfo
+     * @param \Concrete\Core\Entity\User\User $entity
+     * @param string|int $passwordReset
+     *
+     * @return bool True when the managed entity must be flushed
+     */
+    protected function applyPasswordReset($userInfo, $entity, $passwordReset)
+    {
+        $requireReset = (int) $passwordReset !== 0;
+        if ($requireReset === (bool) $entity->isUserPasswordReset()) {
+            return false;
+        }
+
+        if ($requireReset) {
+            $userInfo->markAsPasswordReset();
+        }
+        // markAsPasswordReset() writes SQL directly. Keep the managed entity aligned so a later flush cannot revert it.
+        $entity->setUserIsPasswordReset($requireReset);
+
+        return true;
     }
 }
